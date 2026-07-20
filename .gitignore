@@ -1,0 +1,42 @@
+# IDE and local tooling
+/.idea/
+/.vscode/
+/.qoder/
+*.swp
+*.tmp
+
+# Build outputs
+/bin/
+/dist/
+/vendor/
+/frontend/dist/
+/frontend/node_modules/
+/frontend/node_modules.failed-*/
+
+# Runtime data
+/logs/
+*.log
+*.pid
+
+# Secrets and environment-specific configuration
+.env
+.env.local
+.env.*.local
+/configs/runtime-ai-config.yaml
+/_deployment/configs/runtime-ai-config.yaml
+/_deployment/.env
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Backups and database exports
+*.bak
+*.backup
+*.dump
+*.sql.gz
+*.tar.gz
+
+# OS files
+.DS_Store
+Thumbs.db

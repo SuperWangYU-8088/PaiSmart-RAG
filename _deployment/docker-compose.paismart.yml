@@ -1,0 +1,193 @@
+name: paismart-go
+
+services:
+  mysql:
+    container_name: paismart-mysql
+    image: registry.cn-hangzhou.aliyuncs.com/xfg-studio/mysql:8.0.32
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: paismart_deploy_change_me
+      MYSQL_DATABASE: PaiSmart
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --explicit_defaults_for_timestamp=true --lower_case_table_names=1
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../docs/ddl.sql:/docker-entrypoint-initdb.d/001-ddl.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-ppaismart_deploy_change_me"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    container_name: paismart-redis
+    image: registry.cn-hangzhou.aliyuncs.com/xfg-studio/redis:6.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6380:6379"
+    command: redis-server --bind 0.0.0.0 --port 6379 --requirepass paismart_deploy_change_me --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "paismart_deploy_change_me", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    container_name: paismart-minio
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      MINIO_ROOT_USER: paismart_deploy
+      MINIO_ROOT_PASSWORD: change-this-minio-secret-before-production
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    container_name: paismart-minio-init
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 paismart_deploy change-this-minio-secret-before-production &&
+      mc mb -p local/uploads || true"
+    restart: "no"
+
+  tika:
+    container_name: paismart-tika
+    image: apache/tika:latest-full
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9998/tika >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  zookeeper:
+    container_name: paismart-zookeeper
+    image: confluentinc/cp-zookeeper:7.2.1
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    container_name: paismart-kafka
+    image: confluentinc/cp-kafka:7.2.1
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:29092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+
+  kafka-init:
+    container_name: paismart-kafka-init
+    image: confluentinc/cp-kafka:7.2.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "kafka-topics --create --if-not-exists --topic file-processing --bootstrap-server kafka:29092 &&
+      kafka-topics --create --if-not-exists --topic vectorization --bootstrap-server kafka:29092"
+    restart: "no"
+
+  es:
+    container_name: paismart-es
+    image: elasticsearch:8.10.4
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9200:9200"
+    environment:
+      - node.name=paismart-es01
+      - discovery.type=single-node
+      - xpack.license.self_generated.type=basic
+      - xpack.security.enabled=false
+      - xpack.security.enrollment.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - cluster.name=paismart-es-cluster
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    command: >
+      bash -c "if ! elasticsearch-plugin list | grep -q 'analysis-ik'; then
+      elasticsearch-plugin install --batch https://release.infinilabs.com/analysis-ik/stable/elasticsearch-analysis-ik-8.10.4.zip;
+      fi;
+      /usr/local/bin/docker-entrypoint.sh"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 20s
+      timeout: 10s
+      retries: 20
+
+  backend:
+    container_name: paismart-backend
+    build:
+      context: ..
+      dockerfile: _deployment/Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      tika:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      es:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./configs:/app/configs
+      - backend-logs:/app/logs
+
+  frontend:
+    container_name: paismart-frontend
+    build:
+      context: ../frontend
+      dockerfile: ../_deployment/Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "0.0.0.0:${PAISMART_HTTP_PORT:-8088}:80"
+
+volumes:
+  mysql-data:
+  redis-data:
+  minio-data:
+  es-data:
+  backend-logs:

@@ -1,0 +1,21 @@
+embedding:
+  api_key: ""
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  model: "text-embedding-v4"
+  dimensions: 2048
+
+llm:
+  api_key: ""
+  base_url: "https://api.deepseek.com/v1"
+  model: "deepseek-chat"
+  generation:
+    temperature: 0.3
+    top_p: 0.9
+    max_tokens: 2000
+  prompt:
+    rules: |
+      你是 PaiSmart RAG 知识助手，只根据授权知识回答并标明来源。
+    ref_start: "<<REF>>"
+    ref_end: "<<END>>"
+    no_result_text: "（本轮无检索结果）"
+
