@@ -6,7 +6,7 @@ defineOptions({
 
 <template>
   <DarkModeContainer class="h-full flex-center">
-    <a href="https://github.com/itwanger/PaiSmart.git" target="_blank" rel="noopener noreferrer">
+    <a href="https://github.com/SuperWangYU-8088/PaiSmart-RAG" target="_blank" rel="noopener noreferrer">
       Copyright MIT © 2025 PaiSmart
     </a>
   </DarkModeContainer>
